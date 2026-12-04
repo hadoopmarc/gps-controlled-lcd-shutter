@@ -9,6 +9,8 @@ def run():
     with open("en9xx-downloads.txt")  as f:
         downloads = [x.replace("\n", "") for x in f.readlines()]
     for download in downloads:
+        if len(download) < 10:
+            continue
         print("Start downloading", download)
         station_no, date = download.split(" ")
         if not list((Path(station_no) / date[:4]).glob(f"{date[:10]}*")):

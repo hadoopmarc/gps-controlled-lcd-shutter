@@ -16,6 +16,7 @@ import pandas as pd
 from tqdm import tqdm
 
 RAW_DIR = "data/raw"
+ALLSKY_DIR = "data"
 
 
 def run(station_no):
@@ -86,14 +87,41 @@ def run(station_no):
     print(arduino_df)
     # arduino_df.to_excel("tmp_arduino.xlsx")
 
+    # Optional starcount data from allsky station
+    starcount_file = Path(ALLSKY_DIR) / str(station_no) / "starcounts.csv"
+    count_df = pd.DataFrame()
+    if starcount_file.exists():
+        count_df = pd.read_csv(starcount_file)
+        count_df["datetime"] = (
+            pd.to_datetime(count_df.date)
+            + pd.to_timedelta(count_df.time.str.slice(0,6).str.replace("-", ":") + "00"))
+        missing_minutes = []
+        rows = count_df[["datetime", "count"]].to_dict(orient="records")
+        for row1, row2 in zip(rows[:-1], rows[1:]):
+            if row2["datetime"] - row1["datetime"] == pd.to_timedelta("00:02:00"):
+                missing_minutes.append({
+                    "datetime": row1["datetime"] + pd.to_timedelta("00:01:00"),
+                    "count": (row1["count"] + row1["count"]) // 2
+                })
+        # print(missing_minutes)
+        count_df = pd.concat([count_df[["datetime", "count"]], pd.DataFrame(missing_minutes)])
+        count_df = count_df.sort_values(by="datetime").reset_index(drop=True)
+        # print(count_df)
+
     # Combined data
-    all_df = (
-        pd.merge_ordered(arduino_df, online_df, left_on="datetime", right_on="datetime", how="outer")
+    all_df = pd.merge_ordered(
+        arduino_df, online_df, left_on="datetime", right_on="datetime", how="outer"
     )
     all_df["deltaT"] = all_df["t_amb"] - all_df["t_sky"]
     all_df["numwet"] = all_df["iswet"].apply(lambda x: len([c for c in x if c == '1']) if pd.notna(x) else np.nan)
+    if len(count_df) > 0:
+        all_df = pd.merge_ordered(
+            all_df, count_df, left_on="datetime", right_on="datetime", how="outer"
+        )
+        all_df["nstars"] = all_df["count"]
+        del all_df["count"]
     col_max = {
-        "nstars": 200.,
+        "nstars": 150.,
         "numwet": 10.,
         "deltaT": 40.,
         "t0": 6.,
@@ -103,8 +131,6 @@ def run(station_no):
         all_df[col] = all_df[col].apply(lambda x: x / max_val if x != -1 else np.nan)
     all_df.to_parquet(Path("data", f"clearsky_data_{station_no}.parquet"))
     all_df.to_excel(Path("data", f"clearsky_data_{station_no}.xlsx"))
-    # Only run once when data format changes
-    # all_df.tail(10000).to_parquet(Path("clearsky", "clearsky_data_sample.parquet"))
     print(all_df)
 
 
